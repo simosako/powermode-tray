@@ -13,7 +13,7 @@ A tiny system tray utility to switch Windows 11 power modes (Balanced / Best Per
 - 🔋 Switch between **Balanced**, **Best Performance**, and **Best Power Efficiency** modes from the system tray
 - ✅ Check mark indicates the currently active power mode
 - 🎨 Tray icon updates to reflect the current power mode
-- 💤 Detects Windows Energy Saver state and disables manual mode switching while it is active
+- 💤 Turn Windows Energy Saver on or off (manual mode switching is disabled while it is active)
 - ⚡ Uses undocumented `powrprof.dll` APIs directly — no `powercfg` subprocess spawning
 - 🪶 Minimal memory footprint — no GUI framework, pure Win32 API
 - 📦 Single small executable (< 300KB) with zero runtime dependencies
@@ -57,7 +57,7 @@ The binary will be at `target/x86_64-pc-windows-msvc/release/powermode-tray.exe`
 2. A tray icon appears in the system tray (notification area)
 3. Right-click or Left-click the icon to switch power modes, open the About dialog, or quit
 
-When Windows Energy Saver is active, the menu shows `Energy saver active` and disables manual power mode switching until it is turned off.
+Select `Energy Saver` to turn Windows Energy Saver on or off. While it is active, the item is checked and manual power mode switching is disabled until it is turned off.
 
 ### Auto-start with Windows
 
@@ -76,6 +76,7 @@ Windows 11 power modes are controlled through **power overlay schemes** — undo
 | `PowerGetEffectiveOverlayScheme` | Get the currently active overlay (preferred) |
 | `PowerGetActualOverlayScheme` | Fallback for getting the current overlay |
 | `PowerSetActiveOverlayScheme` | Set the active power overlay |
+| `RtlPublishWnfStateData` (`ntdll.dll`) | Turn Energy Saver on or off |
 
 ### Power mode GUIDs
 

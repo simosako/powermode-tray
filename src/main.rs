@@ -18,7 +18,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_ENDSESSION, WM_LBUTTONUP, WM_QUERYENDSESSION, WM_RBUTTONUP, WM_TIMER,
 };
 
-use menu::{IDM_ABOUT, IDM_QUIT};
+use menu::{IDM_ABOUT, IDM_ENERGY_SAVER, IDM_QUIT};
 use power::PowerMode;
 use tray::WM_TRAY_ICON;
 use util::to_wide;
@@ -121,6 +121,9 @@ unsafe extern "system" fn wnd_proc(
             } else if cmd_id == IDM_QUIT {
                 debug_log!("Quit requested");
                 request_shutdown(hwnd);
+            } else if cmd_id == IDM_ENERGY_SAVER {
+                debug_log!("Energy Saver toggle requested");
+                power::set_energy_saver(!power::is_energy_saver_active());
             } else if let Some(mode) = PowerMode::from_menu_id(cmd_id) {
                 debug_log!("Mode change requested: {:?}", mode);
                 power::set_mode(mode);

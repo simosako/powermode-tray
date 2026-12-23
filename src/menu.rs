@@ -13,6 +13,7 @@ use crate::util::to_wide;
 // Menu item IDs
 pub const IDM_ABOUT: u32 = 2000;
 pub const IDM_QUIT: u32 = 2001;
+pub const IDM_ENERGY_SAVER: u32 = 2002;
 
 /// Show the context menu at the current cursor position.
 /// Returns when the user selects an item or dismisses the menu.
@@ -25,12 +26,20 @@ pub fn show_context_menu(hwnd: HWND) {
     let current = power::get_current_mode();
     let energy_saver_active = power::is_energy_saver_active();
 
+    // Energy Saver toggle (check mark when active)
+    let mut energy_saver_flags = MF_STRING;
     if energy_saver_active {
-        let status_label = to_wide("Energy saver active");
-        unsafe {
-            AppendMenuW(hmenu, MF_STRING | MF_GRAYED, 0, status_label.as_ptr());
-            AppendMenuW(hmenu, MF_SEPARATOR, 0, ptr::null());
-        }
+        energy_saver_flags |= MF_CHECKED;
+    }
+    let energy_saver_label = to_wide("Energy Saver");
+    unsafe {
+        AppendMenuW(
+            hmenu,
+            energy_saver_flags,
+            IDM_ENERGY_SAVER as usize,
+            energy_saver_label.as_ptr(),
+        );
+        AppendMenuW(hmenu, MF_SEPARATOR, 0, ptr::null());
     }
 
     // Keep the tray menu order independent from the enum declaration order.

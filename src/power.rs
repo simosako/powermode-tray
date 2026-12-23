@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use windows_sys::core::GUID as WinGuid;
 use windows_sys::Win32::Foundation::{HANDLE, HMODULE, WIN32_ERROR};
-use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows_sys::Win32::System::Power::{
     GetSystemPowerStatus, PowerSettingRegisterNotification, PowerSettingUnregisterNotification,
     DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS, HPOWERNOTIFY, POWERBROADCAST_SETTING, SYSTEM_POWER_STATUS,
@@ -79,6 +79,10 @@ const MENU_ID_BEST_POWER_EFFICIENCY: u32 = 1003;
 type FnPowerGetOverlay = unsafe extern "system" fn(*mut GUID) -> u32;
 type FnPowerSetOverlay = unsafe extern "system" fn(*const GUID) -> u32;
 
+// Function pointer type for the ntdll.dll API used to toggle Energy Saver.
+type FnRtlPublishWnfStateData =
+    unsafe extern "system" fn(u64, *const c_void, *const c_void, u32, *const c_void) -> i32;
+
 // ── Cached DLL handle ──────────────────────────────────────────
 // powrprof.dll is a system DLL that stays loaded for the process lifetime.
 // We load it once and cache the HMODULE to avoid repeated LoadLibraryW
@@ -104,6 +108,12 @@ static POWER_SET_ACTIVE_OVERLAY: OnceLock<Option<FnPowerSetOverlay>> = OnceLock:
 const ENERGY_SAVER_STATUS_UNKNOWN: u32 = u32::MAX;
 const ENERGY_SAVER_STATUS_OFF: u32 = 0;
 const ENERGY_SAVER_STATE_QUERY_TIMEOUT: Duration = Duration::from_millis(250);
+
+/// Undocumented WNF state behind the Energy Saver toggle in Windows Settings.
+const WNF_PO_ENERGY_SAVER_OVERRIDE: u64 = 0x41c6_013d_a3bc_3075;
+const ENERGY_SAVER_OVERRIDE_OFF: u32 = 0;
+const ENERGY_SAVER_OVERRIDE_ON: u32 = 1;
+const ENERGY_SAVER_OVERRIDE_AUTO: u32 = 2;
 
 const GUID_ENERGY_SAVER_STATUS: WinGuid = WinGuid {
     data1: 0x550e8400,
@@ -363,6 +373,42 @@ pub fn is_energy_saver_active() -> bool {
             active
         );
         active
+    }
+}
+
+/// Turn Energy Saver on or off, like the toggle in Windows Settings.
+/// The resulting state is reported back through `energy_saver_callback`.
+pub fn set_energy_saver(on: bool) {
+    if on {
+        publish_energy_saver_override(ENERGY_SAVER_OVERRIDE_ON);
+        return;
+    }
+
+    // Prefer automatic mode so that low-battery activation keeps working.
+    // Force it off only if automatic mode keeps it on (battery already low).
+    publish_energy_saver_override(ENERGY_SAVER_OVERRIDE_AUTO);
+    std::thread::sleep(ENERGY_SAVER_STATE_QUERY_TIMEOUT);
+    if is_energy_saver_active() {
+        publish_energy_saver_override(ENERGY_SAVER_OVERRIDE_OFF);
+    }
+}
+
+fn publish_energy_saver_override(value: u32) {
+    unsafe {
+        let ntdll = GetModuleHandleW(to_wide("ntdll.dll").as_ptr());
+        let Some(proc) = GetProcAddress(ntdll, c"RtlPublishWnfStateData".as_ptr().cast()) else {
+            crate::debug_log!("Failed to find RtlPublishWnfStateData in ntdll.dll");
+            return;
+        };
+        let publish = core::mem::transmute::<_, FnRtlPublishWnfStateData>(proc);
+        let _status = publish(
+            WNF_PO_ENERGY_SAVER_OVERRIDE,
+            ptr::null(),
+            (&value as *const u32).cast(),
+            size_of::<u32>() as u32,
+            ptr::null(),
+        );
+        crate::debug_log!("Energy Saver override {} => status={:#x}", value, _status);
     }
 }
 
