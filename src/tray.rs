@@ -9,9 +9,9 @@ use windows_sys::Win32::UI::Shell::{
     NOTIFYICONDATAW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, LoadIconW, LoadImageW, RegisterClassW,
-    RegisterWindowMessageW, CW_USEDEFAULT, HMENU, IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTSIZE,
-    LR_SHARED, WM_USER, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetSystemMetrics, LoadIconW, LoadImageW,
+    RegisterClassW, RegisterWindowMessageW, CW_USEDEFAULT, HMENU, IDI_APPLICATION, IMAGE_ICON,
+    LR_SHARED, SM_CXSMICON, SM_CYSMICON, WM_USER, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 
 use crate::power::PowerMode;
@@ -54,15 +54,15 @@ fn mode_icon_resource_id(mode: PowerMode) -> u16 {
 fn load_mode_icon(mode: PowerMode) -> *mut core::ffi::c_void {
     let hinstance = unsafe { GetModuleHandleW(ptr::null()) };
     let resource_id = mode_icon_resource_id(mode) as usize as *const u16;
+    // Load at the tray's small-icon size so the shell uses the native
+    // 16x16 (or DPI-scaled) variant directly instead of downscaling the
+    // 32x32 icon, which made the icon look smaller and thinner than
+    // neighboring tray icons (issue #19). The .ico resource contains
+    // 16x16, 32x32 and 48x48 variants.
+    let cx = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(1);
+    let cy = unsafe { GetSystemMetrics(SM_CYSMICON) }.max(1);
     let hicon: *mut core::ffi::c_void = unsafe {
-        LoadImageW(
-            hinstance,
-            resource_id,
-            IMAGE_ICON,
-            0,
-            0,
-            LR_DEFAULTSIZE | LR_SHARED,
-        ) as _
+        LoadImageW(hinstance, resource_id, IMAGE_ICON, cx, cy, LR_SHARED) as _
     };
 
     if hicon.is_null() {
