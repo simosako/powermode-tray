@@ -1,5 +1,6 @@
 use std::mem;
 use std::ptr;
+use std::sync::OnceLock;
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -9,8 +10,8 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, LoadIconW, LoadImageW, RegisterClassW,
-    CW_USEDEFAULT, HMENU, IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED, WM_USER,
-    WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    RegisterWindowMessageW, CW_USEDEFAULT, HMENU, IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTSIZE,
+    LR_SHARED, WM_USER, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 
 use crate::power::PowerMode;
@@ -18,6 +19,21 @@ use crate::util::{to_wide, to_wide_array};
 
 /// Custom message ID for tray icon events (WM_USER + 1)
 pub const WM_TRAY_ICON: u32 = WM_USER + 1;
+
+static TASKBAR_CREATED_MESSAGE: OnceLock<u32> = OnceLock::new();
+
+/// Message broadcast by Explorer when the taskbar is created or recreated.
+/// The icon must be re-added with Shell_NotifyIcon(NIM_ADD) when this arrives.
+pub fn taskbar_created_message() -> u32 {
+    *TASKBAR_CREATED_MESSAGE.get_or_init(|| {
+        let name = to_wide("TaskbarCreated");
+        let message = unsafe { RegisterWindowMessageW(name.as_ptr()) };
+        if message == 0 {
+            crate::debug_log!("RegisterWindowMessageW(\"TaskbarCreated\") failed");
+        }
+        message
+    })
+}
 
 /// Tray icon ID
 const TRAY_ICON_ID: u32 = 1;
