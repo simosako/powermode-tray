@@ -1,0 +1,58 @@
+name: Scan suspicious content
+
+on:
+  issue_comment:
+    types: [created, edited]
+  issues:
+    types: [opened, edited]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  scan-comment:
+    if: github.event_name == 'issue_comment'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Scan comment and hide if suspicious
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BODY: ${{ github.event.comment.body }}
+          NODE_ID: ${{ github.event.comment.node_id }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          if printf '%s\n' "$BODY" | grep -Eiq -f .github/suspicious-patterns.txt; then
+            echo "::warning::Suspicious comment detected on #$ISSUE_NUMBER. Hiding it."
+            gh api graphql \
+              -f query='mutation($id: ID!) { minimizeComment(input: {subjectId: $id, classifier: ABUSE}) { minimizedComment { isMinimized } } }' \
+              -F id="$NODE_ID"
+            gh label create suspicious --color D93F0B --description "Suspicious content detected by automation" --force
+            gh issue edit "$ISSUE_NUMBER" --add-label suspicious
+          fi
+
+  scan-issue:
+    if: github.event_name == 'issues'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Scan issue body and label if suspicious
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BODY: ${{ github.event.issue.body }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          if printf '%s\n' "$BODY" | grep -Eiq -f .github/suspicious-patterns.txt; then
+            echo "::warning::Suspicious content detected in issue #$ISSUE_NUMBER."
+            gh label create suspicious --color D93F0B --description "Suspicious content detected by automation" --force
+            gh issue edit "$ISSUE_NUMBER" --add-label suspicious
+          fi
