@@ -402,13 +402,9 @@ pub fn request_energy_saver(on: bool) -> bool {
     OFF_PENDING.load(Ordering::SeqCst)
 }
 
-fn should_force_off(tracked: Option<bool>, live: Option<bool>) -> bool {
-    tracked == Some(true) && live == Some(true)
-}
-
 pub fn finish_energy_saver_off() {
-    // A delayed notification alone is insufficient evidence to override automatic mode.
-    let active = should_force_off(energy_saver_active(), system_energy_saver_active());
+    // SystemStatusFlag can stay 0 while Energy Saver is active, so do not require it here.
+    let active = energy_saver_active() == Some(true);
     if OFF_PENDING.swap(false, Ordering::SeqCst) && active {
         publish_energy_saver_override(ENERGY_SAVER_OVERRIDE_OFF);
     }
@@ -435,15 +431,6 @@ mod energy_saver_tests {
         for target in [true, false] {
             assert_eq!(requested_override(Some(target), target), None);
             assert_eq!(requested_override(None, target), None);
-        }
-    }
-
-    #[test]
-    fn force_off_requires_confirmation() {
-        assert!(should_force_off(Some(true), Some(true)));
-        for state in [None, Some(false)] {
-            assert!(!should_force_off(state, Some(true)));
-            assert!(!should_force_off(Some(true), state));
         }
     }
 }
