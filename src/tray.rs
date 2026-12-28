@@ -1,5 +1,6 @@
 use std::mem;
 use std::ptr;
+use std::sync::OnceLock;
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -8,9 +9,9 @@ use windows_sys::Win32::UI::Shell::{
     NOTIFYICONDATAW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, LoadIconW, LoadImageW, RegisterClassW,
-    CW_USEDEFAULT, HMENU, IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED, WM_USER,
-    WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetSystemMetrics, LoadIconW, LoadImageW,
+    RegisterClassW, RegisterWindowMessageW, CW_USEDEFAULT, HMENU, IDI_APPLICATION, IMAGE_ICON,
+    LR_SHARED, SM_CXSMICON, SM_CYSMICON, WM_USER, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 
 use crate::power::PowerMode;
@@ -18,6 +19,21 @@ use crate::util::{to_wide, to_wide_array};
 
 /// Custom message ID for tray icon events (WM_USER + 1)
 pub const WM_TRAY_ICON: u32 = WM_USER + 1;
+
+static TASKBAR_CREATED_MESSAGE: OnceLock<u32> = OnceLock::new();
+
+/// Message broadcast by Explorer when the taskbar is created or recreated.
+/// The icon must be re-added with Shell_NotifyIcon(NIM_ADD) when this arrives.
+pub fn taskbar_created_message() -> u32 {
+    *TASKBAR_CREATED_MESSAGE.get_or_init(|| {
+        let name = to_wide("TaskbarCreated");
+        let message = unsafe { RegisterWindowMessageW(name.as_ptr()) };
+        if message == 0 {
+            crate::debug_log!("RegisterWindowMessageW(\"TaskbarCreated\") failed");
+        }
+        message
+    })
+}
 
 /// Tray icon ID
 const TRAY_ICON_ID: u32 = 1;
@@ -38,15 +54,15 @@ fn mode_icon_resource_id(mode: PowerMode) -> u16 {
 fn load_mode_icon(mode: PowerMode) -> *mut core::ffi::c_void {
     let hinstance = unsafe { GetModuleHandleW(ptr::null()) };
     let resource_id = mode_icon_resource_id(mode) as usize as *const u16;
+    // Load at the tray's small-icon size so the shell uses the native
+    // 16x16 (or DPI-scaled) variant directly instead of downscaling the
+    // 32x32 icon, which made the icon look smaller and thinner than
+    // neighboring tray icons (issue #19). The .ico resource contains
+    // 16x16, 32x32 and 48x48 variants.
+    let cx = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(1);
+    let cy = unsafe { GetSystemMetrics(SM_CYSMICON) }.max(1);
     let hicon: *mut core::ffi::c_void = unsafe {
-        LoadImageW(
-            hinstance,
-            resource_id,
-            IMAGE_ICON,
-            0,
-            0,
-            LR_DEFAULTSIZE | LR_SHARED,
-        ) as _
+        LoadImageW(hinstance, resource_id, IMAGE_ICON, cx, cy, LR_SHARED) as _
     };
 
     if hicon.is_null() {

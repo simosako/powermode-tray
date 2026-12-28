@@ -11,6 +11,7 @@ fn main() {
     println!("cargo:rerun-if-changed=assets/balance.ico");
     println!("cargo:rerun-if-changed=assets/performance.ico");
     println!("cargo:rerun-if-changed=assets/eco.ico");
+    println!("cargo:rerun-if-changed=assets/powermode-tray.manifest");
     println!("cargo:rerun-if-env-changed=CARGO_PKG_VERSION");
     println!("cargo:rerun-if-env-changed=CARGO_PKG_NAME");
     println!("cargo:rerun-if-env-changed=CARGO_PKG_DESCRIPTION");
@@ -36,6 +37,9 @@ fn main() {
             "IDI_POWERMODE_BALANCED ICON \"{balanced_icon}\"\n",
             "IDI_POWERMODE_PERFORMANCE ICON \"{performance_icon}\"\n",
             "IDI_POWERMODE_EFFICIENCY ICON \"{efficiency_icon}\"\n",
+            "\n",
+            "#define RT_MANIFEST 24\n",
+            "1 RT_MANIFEST \"{manifest}\"\n",
             "\n",
             "1 VERSIONINFO\n",
             " FILEVERSION {version_quad}\n",
@@ -76,6 +80,7 @@ fn main() {
         balanced_icon = resource_path(&manifest_dir, "assets/balance.ico"),
         performance_icon = resource_path(&manifest_dir, "assets/performance.ico"),
         efficiency_icon = resource_path(&manifest_dir, "assets/eco.ico"),
+        manifest = resource_path(&manifest_dir, "assets/powermode-tray.manifest"),
         version_quad = version_quad,
         file_description = rc_string(&pkg_description),
         version_string = rc_string(&version_string),

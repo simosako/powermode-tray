@@ -102,6 +102,14 @@ unsafe extern "system" fn wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    let taskbar_created = tray::taskbar_created_message();
+    if taskbar_created != 0 && msg == taskbar_created {
+        debug_log!("TaskbarCreated received — restoring tray icon");
+        let current_mode = power::get_current_mode();
+        initialize_tray_mode(hwnd, current_mode);
+        return 0;
+    }
+
     match msg {
         WM_TRAY_ICON => {
             // lparam contains the mouse message
