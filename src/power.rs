@@ -353,7 +353,17 @@ pub fn shutdown_energy_saver_tracking() {
 }
 
 pub fn energy_saver_active() -> Option<bool> {
-    let energy_saver_status = ENERGY_SAVER_STATE.load(Ordering::SeqCst);
+    resolve_energy_saver_state(
+        ENERGY_SAVER_STATE.load(Ordering::SeqCst),
+        system_energy_saver_active,
+    )
+}
+
+fn resolve_energy_saver_state(
+    energy_saver_status: u32,
+    fallback: impl FnOnce() -> Option<bool>,
+) -> Option<bool> {
+    // SystemStatusFlag can stay 0 during automatic activation. Prefer notifications.
     if energy_saver_status != ENERGY_SAVER_STATUS_UNKNOWN {
         let active = energy_saver_status != ENERGY_SAVER_STATUS_OFF;
         crate::debug_log!(
@@ -363,7 +373,7 @@ pub fn energy_saver_active() -> Option<bool> {
         );
         return Some(active);
     }
-    system_energy_saver_active()
+    fallback()
 }
 
 fn system_energy_saver_active() -> Option<bool> {
@@ -402,10 +412,12 @@ pub fn request_energy_saver(on: bool) -> bool {
     OFF_PENDING.load(Ordering::SeqCst)
 }
 
+fn take_force_off_request(pending: &AtomicBool, active: Option<bool>) -> bool {
+    pending.swap(false, Ordering::SeqCst) && active == Some(true)
+}
+
 pub fn finish_energy_saver_off() {
-    // SystemStatusFlag can stay 0 while Energy Saver is active, so do not require it here.
-    let active = energy_saver_active() == Some(true);
-    if OFF_PENDING.swap(false, Ordering::SeqCst) && active {
+    if take_force_off_request(&OFF_PENDING, energy_saver_active()) {
         publish_energy_saver_override(ENERGY_SAVER_OVERRIDE_OFF);
     }
 }
@@ -413,6 +425,32 @@ pub fn finish_energy_saver_off() {
 #[cfg(test)]
 mod energy_saver_tests {
     use super::*;
+
+    #[test]
+    fn automatic_activation_allows_off_even_when_system_flag_is_clear() {
+        let pending = AtomicBool::new(true);
+        let active = resolve_energy_saver_state(1, || Some(false));
+        assert!(take_force_off_request(&pending, active));
+        assert!(!take_force_off_request(&pending, active));
+    }
+
+    #[test]
+    fn off_notification_or_cancelled_request_prevents_forced_off() {
+        let pending = AtomicBool::new(true);
+        let inactive = resolve_energy_saver_state(ENERGY_SAVER_STATUS_OFF, || Some(true));
+        assert!(!take_force_off_request(&pending, inactive));
+        assert!(!take_force_off_request(&pending, Some(true)));
+    }
+
+    #[test]
+    fn unknown_notification_uses_system_flag_and_skips_off_on_query_failure() {
+        for flag in [Some(true), Some(false), None] {
+            let active = resolve_energy_saver_state(ENERGY_SAVER_STATUS_UNKNOWN, || flag);
+            assert_eq!(active, flag);
+            let pending = AtomicBool::new(true);
+            assert_eq!(take_force_off_request(&pending, active), flag == Some(true));
+        }
+    }
 
     #[test]
     fn turning_off_tries_automatic_mode_first() {
