@@ -18,7 +18,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_ENDSESSION, WM_LBUTTONUP, WM_QUERYENDSESSION, WM_RBUTTONUP, WM_TIMER,
 };
 
-use menu::{IDM_ABOUT, IDM_ENERGY_SAVER, IDM_QUIT};
+use menu::{IDM_ABOUT, IDM_ENERGY_SAVER_OFF, IDM_ENERGY_SAVER_ON, IDM_QUIT};
 use power::PowerMode;
 use tray::WM_TRAY_ICON;
 use util::to_wide;
@@ -28,6 +28,8 @@ const APP_NAME: &str = "powermode-tray";
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const MODE_POLL_TIMER_ID: usize = 1;
 const MODE_POLL_INTERVAL_MS: u32 = 1000;
+const ENERGY_SAVER_TIMER_ID: usize = 2;
+const ENERGY_SAVER_SETTLE_MS: u32 = 250;
 const MODE_UNINITIALIZED: u32 = u32::MAX;
 
 static ABOUT_DIALOG_OPEN: AtomicBool = AtomicBool::new(false);
@@ -129,9 +131,15 @@ unsafe extern "system" fn wnd_proc(
             } else if cmd_id == IDM_QUIT {
                 debug_log!("Quit requested");
                 request_shutdown(hwnd);
-            } else if cmd_id == IDM_ENERGY_SAVER {
-                debug_log!("Energy Saver toggle requested");
-                power::set_energy_saver(!power::is_energy_saver_active());
+            } else if matches!(cmd_id, IDM_ENERGY_SAVER_ON | IDM_ENERGY_SAVER_OFF) {
+                KillTimer(hwnd, ENERGY_SAVER_TIMER_ID);
+                let on = cmd_id == IDM_ENERGY_SAVER_ON;
+                // Let Windows apply automatic mode without blocking the message loop.
+                if power::request_energy_saver(on)
+                    && SetTimer(hwnd, ENERGY_SAVER_TIMER_ID, ENERGY_SAVER_SETTLE_MS, None) == 0
+                {
+                    debug_log!("Energy Saver recheck unavailable; leaving automatic mode");
+                }
             } else if let Some(mode) = PowerMode::from_menu_id(cmd_id) {
                 debug_log!("Mode change requested: {:?}", mode);
                 power::set_mode(mode);
@@ -158,6 +166,13 @@ unsafe extern "system" fn wnd_proc(
             0
         }
         WM_TIMER => {
+            if wparam == ENERGY_SAVER_TIMER_ID {
+                // Ignore queued messages from a cancelled timer.
+                if KillTimer(hwnd, ENERGY_SAVER_TIMER_ID) != 0 {
+                    power::finish_energy_saver_off();
+                }
+                return 0;
+            }
             if wparam == MODE_POLL_TIMER_ID {
                 let current_mode = power::get_current_mode();
                 if displayed_mode() != Some(current_mode) {
@@ -171,6 +186,7 @@ unsafe extern "system" fn wnd_proc(
         WM_DESTROY => {
             debug_log!("WM_DESTROY — shutting down");
             KillTimer(hwnd, MODE_POLL_TIMER_ID);
+            KillTimer(hwnd, ENERGY_SAVER_TIMER_ID);
             tray::remove_tray_icon(hwnd);
             power::shutdown_energy_saver_tracking();
             PostQuitMessage(0);

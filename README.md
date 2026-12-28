@@ -59,6 +59,8 @@ The binary will be at `target/x86_64-pc-windows-msvc/release/powermode-tray.exe`
 
 Select `Energy Saver` to turn Windows Energy Saver on or off. While it is active, the item is checked and manual power mode switching is disabled until it is turned off.
 
+The toggle uses an undocumented Windows interface and may stop working after a Windows update. It is disabled if the function or current state is unavailable. Turning it off first restores automatic mode. If Windows still reports Energy Saver active after 250 ms, the app requests a forced override to off. The configured battery threshold is unchanged.
+
 ### Auto-start with Windows
 
 To launch automatically at login, place a shortcut to `powermode-tray.exe` in:

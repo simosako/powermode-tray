@@ -13,7 +13,8 @@ use crate::util::to_wide;
 // Menu item IDs
 pub const IDM_ABOUT: u32 = 2000;
 pub const IDM_QUIT: u32 = 2001;
-pub const IDM_ENERGY_SAVER: u32 = 2002;
+pub const IDM_ENERGY_SAVER_ON: u32 = 2002;
+pub const IDM_ENERGY_SAVER_OFF: u32 = 2003;
 
 /// Show the context menu at the current cursor position.
 /// Returns when the user selects an item or dismisses the menu.
@@ -24,19 +25,24 @@ pub fn show_context_menu(hwnd: HWND) {
     }
 
     let current = power::get_current_mode();
-    let energy_saver_active = power::is_energy_saver_active();
+    let energy_saver = power::energy_saver_active();
 
     // Energy Saver toggle (check mark when active)
-    let mut energy_saver_flags = MF_STRING;
-    if energy_saver_active {
-        energy_saver_flags |= MF_CHECKED;
+    // Preserve the intended action if Windows changes state while the menu is open.
+    let (command, mut flags) = match energy_saver {
+        Some(true) => (IDM_ENERGY_SAVER_OFF, MF_STRING | MF_CHECKED),
+        Some(false) => (IDM_ENERGY_SAVER_ON, MF_STRING),
+        None => (0, MF_STRING | MF_GRAYED),
+    };
+    if !power::can_set_energy_saver() {
+        flags |= MF_GRAYED;
     }
     let energy_saver_label = to_wide("Energy Saver");
     unsafe {
         AppendMenuW(
             hmenu,
-            energy_saver_flags,
-            IDM_ENERGY_SAVER as usize,
+            flags,
+            command as usize,
             energy_saver_label.as_ptr(),
         );
         AppendMenuW(hmenu, MF_SEPARATOR, 0, ptr::null());
@@ -55,7 +61,7 @@ pub fn show_context_menu(hwnd: HWND) {
         if mode == current {
             flags |= MF_CHECKED;
         }
-        if energy_saver_active {
+        if energy_saver == Some(true) {
             flags |= MF_GRAYED;
         }
         let wide_label = to_wide(mode.label());

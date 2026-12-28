@@ -7,7 +7,7 @@
 /// Best Power Efficiency: 961cc777-2547-4f9d-8174-7d86181b8a7a
 use std::ffi::c_void;
 use std::ptr;
-use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
 use std::sync::{Condvar, Mutex, Once, OnceLock};
 use std::time::Duration;
 
@@ -123,6 +123,7 @@ const GUID_ENERGY_SAVER_STATUS: WinGuid = WinGuid {
 };
 
 static ENERGY_SAVER_STATE: AtomicU32 = AtomicU32::new(ENERGY_SAVER_STATUS_UNKNOWN);
+static OFF_PENDING: AtomicBool = AtomicBool::new(false);
 static ENERGY_SAVER_READY: Mutex<bool> = Mutex::new(false);
 static ENERGY_SAVER_READY_CVAR: Condvar = Condvar::new();
 static INIT_ENERGY_SAVER: Once = Once::new();
@@ -291,6 +292,10 @@ unsafe extern "system" fn energy_saver_callback(
 
     let status = ptr::read_unaligned(setting.Data.as_ptr().cast::<u32>());
     ENERGY_SAVER_STATE.store(status, Ordering::SeqCst);
+    if status == ENERGY_SAVER_STATUS_OFF {
+        // A later external activation must survive the pending timer.
+        OFF_PENDING.store(false, Ordering::SeqCst);
+    }
     crate::debug_log!(
         "energy_saver_callback => type={}, status={}",
         _notification_type,
@@ -347,7 +352,7 @@ pub fn shutdown_energy_saver_tracking() {
     }
 }
 
-pub fn is_energy_saver_active() -> bool {
+pub fn energy_saver_active() -> Option<bool> {
     let energy_saver_status = ENERGY_SAVER_STATE.load(Ordering::SeqCst);
     if energy_saver_status != ENERGY_SAVER_STATUS_UNKNOWN {
         let active = energy_saver_status != ENERGY_SAVER_STATUS_OFF;
@@ -356,59 +361,128 @@ pub fn is_energy_saver_active() -> bool {
             energy_saver_status,
             active
         );
-        return active;
+        return Some(active);
     }
+    system_energy_saver_active()
+}
 
+fn system_energy_saver_active() -> Option<bool> {
     unsafe {
         let mut status: SYSTEM_POWER_STATUS = std::mem::zeroed();
         if GetSystemPowerStatus(&mut status) == 0 {
-            crate::debug_log!("GetSystemPowerStatus failed, defaulting to false");
-            return false;
+            crate::debug_log!("GetSystemPowerStatus failed");
+            return None;
         }
 
-        let active = status.SystemStatusFlag == 1;
-        crate::debug_log!(
-            "is_energy_saver_active => SystemStatusFlag={}, active={}",
-            status.SystemStatusFlag,
-            active
-        );
-        active
+        crate::debug_log!("SystemStatusFlag={}", status.SystemStatusFlag);
+        match status.SystemStatusFlag {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
     }
 }
 
-/// Turn Energy Saver on or off, like the toggle in Windows Settings.
-/// The resulting state is reported back through `energy_saver_callback`.
-pub fn set_energy_saver(on: bool) {
-    if on {
-        publish_energy_saver_override(ENERGY_SAVER_OVERRIDE_ON);
-        return;
+fn requested_override(current: Option<bool>, on: bool) -> Option<u32> {
+    match (current, on) {
+        (Some(false), true) => Some(ENERGY_SAVER_OVERRIDE_ON),
+        (Some(true), false) => Some(ENERGY_SAVER_OVERRIDE_AUTO),
+        _ => None,
     }
+}
 
-    // Prefer automatic mode so that low-battery activation keeps working.
-    // Force it off only if automatic mode keeps it on (battery already low).
-    publish_energy_saver_override(ENERGY_SAVER_OVERRIDE_AUTO);
-    std::thread::sleep(ENERGY_SAVER_STATE_QUERY_TIMEOUT);
-    if is_energy_saver_active() {
+/// Return whether the caller should schedule a delayed OFF check.
+pub fn request_energy_saver(on: bool) -> bool {
+    let value = requested_override(energy_saver_active(), on);
+    // Arm before publishing so a synchronous OFF notification cancels the check.
+    OFF_PENDING.store(value == Some(ENERGY_SAVER_OVERRIDE_AUTO), Ordering::SeqCst);
+    if !value.is_some_and(publish_energy_saver_override) {
+        OFF_PENDING.store(false, Ordering::SeqCst);
+    }
+    OFF_PENDING.load(Ordering::SeqCst)
+}
+
+fn should_force_off(tracked: Option<bool>, live: Option<bool>) -> bool {
+    tracked == Some(true) && live == Some(true)
+}
+
+pub fn finish_energy_saver_off() {
+    // A delayed notification alone is insufficient evidence to override automatic mode.
+    let active = should_force_off(energy_saver_active(), system_energy_saver_active());
+    if OFF_PENDING.swap(false, Ordering::SeqCst) && active {
         publish_energy_saver_override(ENERGY_SAVER_OVERRIDE_OFF);
     }
 }
 
-fn publish_energy_saver_override(value: u32) {
-    unsafe {
+#[cfg(test)]
+mod energy_saver_tests {
+    use super::*;
+
+    #[test]
+    fn turning_off_tries_automatic_mode_first() {
+        assert_eq!(
+            requested_override(Some(true), false),
+            Some(ENERGY_SAVER_OVERRIDE_AUTO)
+        );
+        assert_eq!(
+            requested_override(Some(false), true),
+            Some(ENERGY_SAVER_OVERRIDE_ON)
+        );
+    }
+
+    #[test]
+    fn stale_menu_or_unknown_state_does_not_write() {
+        for target in [true, false] {
+            assert_eq!(requested_override(Some(target), target), None);
+            assert_eq!(requested_override(None, target), None);
+        }
+    }
+
+    #[test]
+    fn force_off_requires_confirmation() {
+        assert!(should_force_off(Some(true), Some(true)));
+        for state in [None, Some(false)] {
+            assert!(!should_force_off(state, Some(true)));
+            assert!(!should_force_off(Some(true), state));
+        }
+    }
+}
+
+fn energy_saver_publisher() -> Option<FnRtlPublishWnfStateData> {
+    static PUBLISH: OnceLock<Option<FnRtlPublishWnfStateData>> = OnceLock::new();
+    *PUBLISH.get_or_init(|| unsafe {
         let ntdll = GetModuleHandleW(to_wide("ntdll.dll").as_ptr());
+        if ntdll.is_null() {
+            return None;
+        }
         let Some(proc) = GetProcAddress(ntdll, c"RtlPublishWnfStateData".as_ptr().cast()) else {
             crate::debug_log!("Failed to find RtlPublishWnfStateData in ntdll.dll");
-            return;
+            return None;
         };
-        let publish = core::mem::transmute::<_, FnRtlPublishWnfStateData>(proc);
-        let _status = publish(
+        // SAFETY: ntdll stays loaded for the process lifetime. The x64 signature
+        // follows https://ntdoc.m417z.com/rtlpublishwnfstatedata.
+        Some(core::mem::transmute::<_, FnRtlPublishWnfStateData>(proc))
+    })
+}
+
+pub fn can_set_energy_saver() -> bool {
+    energy_saver_publisher().is_some()
+}
+
+fn publish_energy_saver_override(value: u32) -> bool {
+    let Some(publish) = energy_saver_publisher() else {
+        return false;
+    };
+    unsafe {
+        let status = publish(
             WNF_PO_ENERGY_SAVER_OVERRIDE,
             ptr::null(),
             (&value as *const u32).cast(),
             size_of::<u32>() as u32,
             ptr::null(),
         );
-        crate::debug_log!("Energy Saver override {} => status={:#x}", value, _status);
+        crate::debug_log!("Energy Saver override {} => status={:#x}", value, status);
+        status >= 0
     }
 }
 
