@@ -6,7 +6,7 @@ A tiny system tray utility to switch Windows 11 power modes (Balanced / Best Per
 ![Rust](https://img.shields.io/badge/Rust-000000?logo=rust&logoColor=white)
 ![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)
 
-![Tray menu screenshot](docs/screenshot1.png)
+![Tray menu screenshot](docs/screenshot2.png)
 
 ## Features
 
@@ -16,7 +16,7 @@ A tiny system tray utility to switch Windows 11 power modes (Balanced / Best Per
 - 💤 Turn Windows Energy Saver on or off (manual mode switching is disabled while it is active)
 - ⚡ Uses undocumented `powrprof.dll` APIs directly — no `powercfg` subprocess spawning
 - 🪶 Minimal memory footprint — no GUI framework, pure Win32 API
-- 📦 Single small executable (< 300KB) with zero runtime dependencies
+- 📦 Single small executable (< 200KB) with zero runtime dependencies
 
 ## Installation
 
