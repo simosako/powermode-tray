@@ -27,27 +27,6 @@ pub fn show_context_menu(hwnd: HWND) {
     let current = power::get_current_mode();
     let energy_saver = power::energy_saver_active();
 
-    // Energy Saver toggle (check mark when active)
-    // Preserve the intended action if Windows changes state while the menu is open.
-    let (command, mut flags) = match energy_saver {
-        Some(true) => (IDM_ENERGY_SAVER_OFF, MF_STRING | MF_CHECKED),
-        Some(false) => (IDM_ENERGY_SAVER_ON, MF_STRING),
-        None => (0, MF_STRING | MF_GRAYED),
-    };
-    if !power::can_set_energy_saver() {
-        flags |= MF_GRAYED;
-    }
-    let energy_saver_label = to_wide("Energy Saver");
-    unsafe {
-        AppendMenuW(
-            hmenu,
-            flags,
-            command as usize,
-            energy_saver_label.as_ptr(),
-        );
-        AppendMenuW(hmenu, MF_SEPARATOR, 0, ptr::null());
-    }
-
     // Keep the tray menu order independent from the enum declaration order.
     const MENU_ORDER: [PowerMode; 3] = [
         PowerMode::BestPerformance,
@@ -55,14 +34,13 @@ pub fn show_context_menu(hwnd: HWND) {
         PowerMode::BestPowerEfficiency,
     ];
 
-    // Add power mode items (check mark on current mode)
+    // While Energy Saver overrides the power mode, only mark Energy Saver.
     for mode in MENU_ORDER {
         let mut flags = MF_STRING;
-        if mode == current {
-            flags |= MF_CHECKED;
-        }
         if energy_saver == Some(true) {
             flags |= MF_GRAYED;
+        } else if mode == current {
+            flags |= MF_CHECKED;
         }
         let wide_label = to_wide(mode.label());
         unsafe {
@@ -75,8 +53,25 @@ pub fn show_context_menu(hwnd: HWND) {
         }
     }
 
-    // Separator
+    // Energy Saver toggle (check mark when active)
+    // Preserve the intended action if Windows changes state while the menu is open.
+    let (command, mut flags) = match energy_saver {
+        Some(true) => (IDM_ENERGY_SAVER_OFF, MF_STRING | MF_CHECKED),
+        Some(false) => (IDM_ENERGY_SAVER_ON, MF_STRING),
+        None => (0, MF_STRING | MF_GRAYED),
+    };
+    if !power::can_set_energy_saver() {
+        flags |= MF_GRAYED;
+    }
+    let energy_saver_label = to_wide("Energy Saver");
     unsafe {
+        AppendMenuW(hmenu, MF_SEPARATOR, 0, ptr::null());
+        AppendMenuW(
+            hmenu,
+            flags,
+            command as usize,
+            energy_saver_label.as_ptr(),
+        );
         AppendMenuW(hmenu, MF_SEPARATOR, 0, ptr::null());
     }
 
