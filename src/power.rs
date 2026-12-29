@@ -217,19 +217,6 @@ impl PowerMode {
         }
     }
 
-    pub fn to_stored_u32(self) -> u32 {
-        self as u32
-    }
-
-    pub fn from_stored_u32(value: u32) -> Option<Self> {
-        match value {
-            x if x == PowerMode::Balanced as u32 => Some(PowerMode::Balanced),
-            x if x == PowerMode::BestPerformance as u32 => Some(PowerMode::BestPerformance),
-            x if x == PowerMode::BestPowerEfficiency as u32 => Some(PowerMode::BestPowerEfficiency),
-            _ => None,
-        }
-    }
-
     pub fn to_menu_id(self) -> u32 {
         match self {
             PowerMode::Balanced => MENU_ID_BALANCED,

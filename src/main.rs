@@ -20,7 +20,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use menu::{IDM_ABOUT, IDM_ENERGY_SAVER_OFF, IDM_ENERGY_SAVER_ON, IDM_QUIT};
 use power::PowerMode;
-use tray::WM_TRAY_ICON;
+use tray::{TrayMode, WM_TRAY_ICON};
 use util::to_wide;
 pub(crate) use debug::debug_log;
 
@@ -30,29 +30,25 @@ const MODE_POLL_TIMER_ID: usize = 1;
 const MODE_POLL_INTERVAL_MS: u32 = 1000;
 const ENERGY_SAVER_TIMER_ID: usize = 2;
 const ENERGY_SAVER_SETTLE_MS: u32 = 250;
-const MODE_UNINITIALIZED: u32 = u32::MAX;
 
 static ABOUT_DIALOG_OPEN: AtomicBool = AtomicBool::new(false);
-static LAST_DISPLAYED_MODE: AtomicU32 = AtomicU32::new(MODE_UNINITIALIZED);
+static LAST_ICON_ID: AtomicU32 = AtomicU32::new(0);
 static SHUTDOWN_REQUESTED: AtomicBool = AtomicBool::new(false);
 
-fn store_displayed_mode(mode: PowerMode) {
-    LAST_DISPLAYED_MODE.store(mode.to_stored_u32(), Ordering::SeqCst);
-}
-
-fn displayed_mode() -> Option<PowerMode> {
-    PowerMode::from_stored_u32(LAST_DISPLAYED_MODE.load(Ordering::SeqCst))
-}
-
-fn sync_tray_mode(hwnd: HWND, mode: PowerMode) {
+fn sync_tray_mode(hwnd: HWND) {
+    let mode = TrayMode::current();
+    if LAST_ICON_ID.load(Ordering::SeqCst) == mode.icon_id as u32 {
+        return;
+    }
     tray::update_tray_icon(hwnd, mode);
-    store_displayed_mode(mode);
+    LAST_ICON_ID.store(mode.icon_id as u32, Ordering::SeqCst);
     debug_log!("Tray icon updated for mode: {:?}", mode);
 }
 
-fn initialize_tray_mode(hwnd: HWND, mode: PowerMode) {
+fn initialize_tray_mode(hwnd: HWND) {
+    let mode = TrayMode::current();
     tray::add_tray_icon(hwnd, mode);
-    store_displayed_mode(mode);
+    LAST_ICON_ID.store(mode.icon_id as u32, Ordering::SeqCst);
     debug_log!("Tray icon added for mode: {:?}", mode);
 }
 
@@ -107,8 +103,7 @@ unsafe extern "system" fn wnd_proc(
     let taskbar_created = tray::taskbar_created_message();
     if taskbar_created != 0 && msg == taskbar_created {
         debug_log!("TaskbarCreated received — restoring tray icon");
-        let current_mode = power::get_current_mode();
-        initialize_tray_mode(hwnd, current_mode);
+        initialize_tray_mode(hwnd);
         return 0;
     }
 
@@ -143,8 +138,7 @@ unsafe extern "system" fn wnd_proc(
             } else if let Some(mode) = PowerMode::from_menu_id(cmd_id) {
                 debug_log!("Mode change requested: {:?}", mode);
                 power::set_mode(mode);
-                let current_mode = power::get_current_mode();
-                sync_tray_mode(hwnd, current_mode);
+                sync_tray_mode(hwnd);
             }
             0
         }
@@ -174,10 +168,7 @@ unsafe extern "system" fn wnd_proc(
                 return 0;
             }
             if wparam == MODE_POLL_TIMER_ID {
-                let current_mode = power::get_current_mode();
-                if displayed_mode() != Some(current_mode) {
-                    sync_tray_mode(hwnd, current_mode);
-                }
+                sync_tray_mode(hwnd);
                 return 0;
             }
 
@@ -219,10 +210,7 @@ fn main() {
         debug_log!("Hidden window created: {:?}", hwnd);
 
         power::init_energy_saver_tracking();
-        let initial_mode = power::get_current_mode();
-        debug_log!("Initial power mode: {:?}", initial_mode);
-
-        initialize_tray_mode(hwnd, initial_mode);
+        initialize_tray_mode(hwnd);
 
         SetTimer(hwnd, MODE_POLL_TIMER_ID, MODE_POLL_INTERVAL_MS, None);
 
