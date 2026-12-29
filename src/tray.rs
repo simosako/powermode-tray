@@ -40,20 +40,51 @@ const TRAY_ICON_ID: u32 = 1;
 const IDI_POWERMODE_BALANCED: u16 = 101;
 const IDI_POWERMODE_PERFORMANCE: u16 = 102;
 const IDI_POWERMODE_EFFICIENCY: u16 = 103;
+const IDI_ENERGY_SAVER: u16 = 104;
 
 pub(crate) const APP_ICON_RESOURCE_ID: u16 = IDI_POWERMODE_BALANCED;
 
-fn mode_icon_resource_id(mode: PowerMode) -> u16 {
-    match mode {
-        PowerMode::Balanced => IDI_POWERMODE_BALANCED,
-        PowerMode::BestPerformance => IDI_POWERMODE_PERFORMANCE,
-        PowerMode::BestPowerEfficiency => IDI_POWERMODE_EFFICIENCY,
+#[derive(Debug, Clone, Copy)]
+pub struct TrayMode {
+    pub icon_id: u16,
+    label: &'static str,
+}
+
+impl TrayMode {
+    pub fn current() -> Self {
+        Self::resolve(crate::power::energy_saver_active(), crate::power::get_current_mode)
+    }
+
+    fn resolve(saver: Option<bool>, mode: impl FnOnce() -> PowerMode) -> Self {
+        if saver == Some(true) {
+            return Self { icon_id: IDI_ENERGY_SAVER, label: "Energy Saver" };
+        }
+        let mode = mode();
+        let icon_id = match mode {
+            PowerMode::Balanced => IDI_POWERMODE_BALANCED,
+            PowerMode::BestPerformance => IDI_POWERMODE_PERFORMANCE,
+            PowerMode::BestPowerEfficiency => IDI_POWERMODE_EFFICIENCY,
+        };
+        Self { icon_id, label: mode.label() }
     }
 }
 
-fn load_mode_icon(mode: PowerMode) -> *mut core::ffi::c_void {
+#[test]
+fn energy_saver_has_a_distinct_icon_even_on_efficiency() {
+    let efficiency = || PowerMode::BestPowerEfficiency;
+    let saver = TrayMode::resolve(Some(true), efficiency);
+    assert_eq!(saver.label, "Energy Saver");
+    for state in [Some(false), None] {
+        let normal = TrayMode::resolve(state, efficiency);
+        assert_eq!(normal.icon_id, IDI_POWERMODE_EFFICIENCY);
+        assert_ne!(normal.icon_id, saver.icon_id);
+        assert_eq!(normal.label, "Best Power Efficiency");
+    }
+}
+
+fn load_mode_icon(mode: TrayMode) -> *mut core::ffi::c_void {
     let hinstance = unsafe { GetModuleHandleW(ptr::null()) };
-    let resource_id = mode_icon_resource_id(mode) as usize as *const u16;
+    let resource_id = mode.icon_id as usize as *const u16;
     // Load at the tray's small-icon size so the shell uses the native
     // 16x16 (or DPI-scaled) variant directly instead of downscaling the
     // 32x32 icon, which made the icon look smaller and thinner than
@@ -76,11 +107,11 @@ fn load_mode_icon(mode: PowerMode) -> *mut core::ffi::c_void {
     hicon
 }
 
-fn tray_tooltip(mode: PowerMode) -> [u16; 128] {
-    to_wide_array::<128>(&format!("Power Mode Tray - {}", mode.label()))
+fn tray_tooltip(mode: TrayMode) -> [u16; 128] {
+    to_wide_array::<128>(&format!("Power Mode Tray - {}", mode.label))
 }
 
-fn tray_icon_data(hwnd: HWND, mode: PowerMode) -> NOTIFYICONDATAW {
+fn tray_icon_data(hwnd: HWND, mode: TrayMode) -> NOTIFYICONDATAW {
     let mut nid: NOTIFYICONDATAW = unsafe { mem::zeroed() };
     nid.cbSize = mem::size_of::<NOTIFYICONDATAW>() as u32;
     nid.hWnd = hwnd;
@@ -92,7 +123,7 @@ fn tray_icon_data(hwnd: HWND, mode: PowerMode) -> NOTIFYICONDATAW {
     nid
 }
 
-fn notify_tray_icon(message: u32, hwnd: HWND, mode: PowerMode) {
+fn notify_tray_icon(message: u32, hwnd: HWND, mode: TrayMode) {
     let nid = tray_icon_data(hwnd, mode);
     let result = unsafe { Shell_NotifyIconW(message, &nid) };
     if result == 0 {
@@ -155,12 +186,12 @@ pub fn create_hidden_window(
 }
 
 /// Add a tray icon to the system tray.
-pub fn add_tray_icon(hwnd: HWND, mode: PowerMode) {
+pub fn add_tray_icon(hwnd: HWND, mode: TrayMode) {
     notify_tray_icon(NIM_ADD, hwnd, mode);
 }
 
 /// Update the tray icon to match the current power mode.
-pub fn update_tray_icon(hwnd: HWND, mode: PowerMode) {
+pub fn update_tray_icon(hwnd: HWND, mode: TrayMode) {
     notify_tray_icon(NIM_MODIFY, hwnd, mode);
 }
 
